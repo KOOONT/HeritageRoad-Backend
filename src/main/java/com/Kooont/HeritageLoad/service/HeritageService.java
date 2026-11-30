@@ -67,6 +67,9 @@ public class HeritageService {
     private final ConcurrentHashMap<String, CacheEntry<List<HeritageItemDto>>> heritageItemListCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CacheEntry<HeritageResponseDto>> heritageResponseCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CacheEntry<Map<String, List<RelatedAttractionDto>>>> relatedAttractionCache = new ConcurrentHashMap<>();
+    // 법정동 코드 목록(시도 / 시군구). 거의 바뀌지 않으므로 하루 단위로 캐시한다.
+    private final ConcurrentHashMap<String, CacheEntry<Map<String, String>>> lDongCodeCache = new ConcurrentHashMap<>();
+    private static final long LDONG_CODE_CACHE_TTL_MILLIS = 24L * 60 * 60 * 1000;
 
     private static final Logger logger = LoggerFactory.getLogger(HeritageService.class);
 
@@ -488,69 +491,50 @@ public class HeritageService {
             throws URISyntaxException, UnsupportedEncodingException, JsonProcessingException {
         // UTF-8로 인코딩된 API 키
         String encodedKey = URLEncoder.encode(data_key, "UTF-8");
-        String originAreaCode = getSimpleAreaName(areaCode);
-        String transAreaCode = getOfficialAreaCode(originAreaCode);
-        String sigunguCodeToNumber = "";
+        String areaName = getSimpleAreaName(areaCode);
+        String sigunguName = normalizeSigunguName(sigunguCode);
         String[] contentTypes = { "12", "32", "39" }; // 관광지, 숙박, 음식점 contentTypeId
         String[] typeNames = { "relatedAttractions", "accommodations", "restaurants" }; // 반환할 JSON 키 이름
         Map<String, List<RelatedAttractionDto>> resultMap = createEmptyRelatedAttractionMap();
-        String url = String.format(
-                "https://apis.data.go.kr/B551011/KorService2/areaCode2?serviceKey=%s&numOfRows=%s&pageNo=1&MobileOS=ETC&MobileApp=HeritageLoad&areaCode=%s&_type=json",
-                encodedKey, 100, transAreaCode);
 
-        try {
-            // API 요청
-            URI sigunguUri = new URI(url);
-            ResponseEntity<String> sigunguResponse = restTemplate.getForEntity(sigunguUri, String.class);
-
-            String sigunguJson = sigunguResponse.getBody();
-
-            // JSON 데이터를 파싱하여 sigunguCode 찾기
-            ObjectMapper mapper = new ObjectMapper();
-            JsonNode sigunguRootNode = mapper.readTree(sigunguJson);
-            JsonNode sigunguItemsNode = sigunguRootNode.path("response").path("body").path("items").path("item");
-
-            if (sigunguItemsNode.isArray()) {
-                for (JsonNode item : sigunguItemsNode) {
-                    String name = item.path("name").asText(null); // 구/군 이름
-                    String code = item.path("code").asText(null); // 해당 구/군의 코드
-
-                    // 입력된 sigunguCode와 name을 비교
-                    if (sigunguCode != null && sigunguCode.equals(name)) {
-                        sigunguCodeToNumber = code; // 일치하는 코드 찾기
-                        break;
-                    }
-                }
+        // TourAPI v2(KorService2) 데이터는 대부분 구 지역코드(areaCode/sigunguCode)가 비어 있고 법정동 코드만 채워져 있다.
+        // 두 코드를 함께 걸면 교집합이 거의 남지 않으므로(예: 용산구 관광지 37건 → 1건) 법정동 코드로만 조회한다.
+        String regionParams;
+        LDongCode lDongCode = resolveLDongCodeByArea(encodedKey, areaName, sigunguName);
+        if (lDongCode != null) {
+            regionParams = buildLDongParams(lDongCode);
+        } else {
+            String legacyAreaCode = getOfficialAreaCode(areaName);
+            if (legacyAreaCode == null || !legacyAreaCode.matches("\\d+")) {
+                logger.warn("Unable to resolve region for related attractions. area={}, sigungu={}", areaCode, sigunguCode);
+                return resultMap;
             }
-        } catch (RestClientException | JsonProcessingException e) {
-            logger.error("Error fetching sigungu code from external tourism API", e);
-            return resultMap;
+            logger.warn("Legal dong code not found; falling back to legacy areaCode. area={}, sigungu={}",
+                    areaCode, sigunguCode);
+            regionParams = "&areaCode=" + legacyAreaCode;
         }
-
-        LDongCode lDongCode = fetchLDongCodeByArea(encodedKey, originAreaCode, sigunguCode);
-        String lDongParams = buildLDongParams(lDongCode);
 
         // API 요청 URL 생성
         String[] urls = new String[contentTypes.length];
         for (int i = 0; i < contentTypes.length; i++) {
-            // sigunguCode가 존재하면 sigunguCode를 포함한 URL 생성, 그렇지 않으면 제외
-            if (sigunguCode != null && !sigunguCodeToNumber.isEmpty()) {
-                urls[i] = String.format(
-                        "https://apis.data.go.kr/B551011/KorService2/areaBasedList2?serviceKey=%s&numOfRows=%s&pageNo=1&MobileOS=ETC&MobileApp=HeritageLoad&areaCode=%s&sigunguCode=%s&_type=json&arrange=C&contentTypeId=%s%s%s",
-                        encodedKey, relatedFetchRows(maxCount), transAreaCode, sigunguCodeToNumber, contentTypes[i], lDongParams,
-                        buildTourApiV2ClassificationParams(contentTypes[i]));
-            } else {
-                // sigunguCode를 제외한 URL 생성
-                urls[i] = String.format(
-                        "https://apis.data.go.kr/B551011/KorService2/areaBasedList2?serviceKey=%s&numOfRows=%s&pageNo=1&MobileOS=ETC&MobileApp=HeritageLoad&areaCode=%s&_type=json&arrange=C&contentTypeId=%s%s%s",
-                        encodedKey, relatedFetchRows(maxCount), transAreaCode, contentTypes[i], lDongParams,
-                        buildTourApiV2ClassificationParams(contentTypes[i]));
-            }
+            urls[i] = String.format(
+                    "https://apis.data.go.kr/B551011/KorService2/areaBasedList2?serviceKey=%s&numOfRows=%s&pageNo=1&MobileOS=ETC&MobileApp=HeritageLoad&_type=json&arrange=C&contentTypeId=%s%s%s",
+                    encodedKey, relatedFetchRows(maxCount), contentTypes[i], regionParams,
+                    buildTourApiV2ClassificationParams(contentTypes[i]));
         }
 
         fetchRelatedItemsInParallel(resultMap, typeNames, urls, maxCount);
 
         return resultMap; // 관련 관광지, 숙박, 음식점 DTO 리스트를 포함하는 맵 반환
+    }
+
+    private static String normalizeSigunguName(String sigunguName) {
+        if (sigunguName == null) {
+            return null;
+        }
+        String trimmed = sigunguName.trim();
+        // 앱이 구/군이 없을 때 문자열 "null"을 보낸다.
+        return trimmed.isEmpty() || "null".equals(trimmed) ? null : trimmed;
     }
 
     private void fetchRelatedItemsInParallel(Map<String, List<RelatedAttractionDto>> resultMap, String[] typeNames,
@@ -580,16 +564,50 @@ public class HeritageService {
             ResponseEntity<String> responseEntity = restTemplate.getForEntity(new URI(url), String.class);
             String jsonString = responseEntity.getBody();
             if (!hasText(jsonString)) {
+                logger.warn("Empty response from TourAPI for {}", typeName);
                 return new AbstractMap.SimpleEntry<>(typeName, new ArrayList<>());
             }
 
             ObjectMapper mapper = new ObjectMapper();
-            JsonNode itemsNode = mapper.readTree(jsonString).path("response").path("body").path("items").path("item");
+            JsonNode root = mapper.readTree(jsonString);
+            if (!isTourApiSuccess(root, typeName)) {
+                return new AbstractMap.SimpleEntry<>(typeName, new ArrayList<>());
+            }
+            JsonNode itemsNode = root.path("response").path("body").path("items").path("item");
             return new AbstractMap.SimpleEntry<>(typeName, buildRelatedItems(itemsNode, maxCount));
         } catch (RestClientException | JsonProcessingException | URISyntaxException e) {
-            logger.error("Error fetching {} from external tourism API", typeName, e);
+            logger.error("Error fetching {} from external tourism API: {}", typeName, redactServiceKey(e.toString()));
             return new AbstractMap.SimpleEntry<>(typeName, new ArrayList<>());
         }
+    }
+
+    /**
+     * TourAPI는 키 오류 등 실패 시에도 HTTP 200으로 오류 본문을 돌려준다.
+     * 이를 확인하지 않으면 빈 목록으로 조용히 처리되어 원인을 알 수 없으므로, 실패 사유를 로그로 남긴다.
+     */
+    static boolean isTourApiSuccess(JsonNode root, String operation) {
+        String resultCode = root.path("response").path("header").path("resultCode").asText("");
+        if ("0000".equals(resultCode)) {
+            return true;
+        }
+
+        String reason;
+        JsonNode errorHeader = root.path("OpenAPI_ServiceResponse").path("cmmMsgHeader");
+        if (!resultCode.isEmpty()) {
+            reason = resultCode + " " + root.path("response").path("header").path("resultMsg").asText("");
+        } else if (!errorHeader.isMissingNode()) {
+            reason = errorHeader.path("returnReasonCode").asText("") + " " + errorHeader.path("errMsg").asText("");
+        } else if (root.has("resultCode")) {
+            reason = root.path("resultCode").asText("") + " " + root.path("resultMsg").asText("");
+        } else {
+            reason = "unexpected response format";
+        }
+        logger.warn("TourAPI request failed. operation={}, reason={}", operation, reason.trim());
+        return false;
+    }
+
+    static String redactServiceKey(String message) {
+        return message == null ? null : message.replaceAll("serviceKey=[^&\\s\"]*", "serviceKey=***");
     }
 
     private Map<String, List<RelatedAttractionDto>> createEmptyRelatedAttractionMap() {
@@ -692,8 +710,11 @@ public class HeritageService {
     }
 
     private String buildLDongParams(LDongCode lDongCode) {
-        if (lDongCode == null || lDongCode.regnCd == null || lDongCode.signguCd == null) {
+        if (lDongCode == null || lDongCode.regnCd == null) {
             return "";
+        }
+        if (lDongCode.signguCd == null) {
+            return "&lDongRegnCd=" + lDongCode.regnCd;
         }
 
         return "&lDongRegnCd=" + lDongCode.regnCd + "&lDongSignguCd=" + lDongCode.signguCd;
@@ -724,54 +745,107 @@ public class HeritageService {
         return null;
     }
 
-    private LDongCode fetchLDongCodeByArea(String encodedKey, String areaName, String sigunguName) {
-        if (areaName == null || sigunguName == null || sigunguName.isBlank() || "null".equals(sigunguName)) {
+    /**
+     * 시도명(예: "서울")과 시군구명(예: "용산구")으로 법정동 코드를 찾는다.
+     * 시도를 못 찾으면 null, 시군구를 못 찾으면 시도 코드만 담아 반환한다(시도 단위 조회).
+     */
+    private LDongCode resolveLDongCodeByArea(String encodedKey, String areaName, String sigunguName) {
+        if (!hasText(areaName)) {
             return null;
         }
 
+        String regnCd = findLDongRegionCode(fetchLDongCodes(encodedKey, null), areaName);
+        if (regnCd == null) {
+            return null;
+        }
+        if (!hasText(sigunguName)) {
+            return new LDongCode(regnCd, null);
+        }
+
+        String signguCd = findLDongSignguCode(fetchLDongCodes(encodedKey, regnCd), sigunguName);
+        if (signguCd == null) {
+            logger.warn("Legal dong sigungu code not found; using region only. area={}, sigungu={}", areaName, sigunguName);
+        }
+        return new LDongCode(regnCd, signguCd);
+    }
+
+    /** 법정동 코드 목록(이름 → 코드). regnCd가 null이면 시도 목록, 아니면 해당 시도의 시군구 목록. */
+    private Map<String, String> fetchLDongCodes(String encodedKey, String regnCd) {
+        return getOrLoad(lDongCodeCache, cacheKey("ldong", regnCd == null ? "root" : regnCd), LDONG_CODE_CACHE_TTL_MILLIS,
+                () -> loadLDongCodes(encodedKey, regnCd), codes -> codes != null && !codes.isEmpty());
+    }
+
+    private Map<String, String> loadLDongCodes(String encodedKey, String regnCd) {
+        Map<String, String> codes = new LinkedHashMap<>();
+        String url = String.format(
+                "https://apis.data.go.kr/B551011/KorService2/ldongCode2?serviceKey=%s&numOfRows=100&pageNo=1&MobileOS=ETC&MobileApp=HeritageLoad&_type=json%s",
+                encodedKey, regnCd == null ? "" : "&lDongRegnCd=" + regnCd);
+
         try {
-            String regnUrl = String.format(
-                    "https://apis.data.go.kr/B551011/KorService2/ldongCode2?serviceKey=%s&numOfRows=100&pageNo=1&MobileOS=ETC&MobileApp=HeritageLoad&_type=json",
-                    encodedKey);
-            ResponseEntity<String> regnResponse = restTemplate.getForEntity(new URI(regnUrl), String.class);
-            ObjectMapper mapper = new ObjectMapper();
-            JsonNode regnItems = mapper.readTree(regnResponse.getBody()).path("response").path("body").path("items")
-                    .path("item");
-
-            String lDongRegnCd = null;
-            if (regnItems.isArray()) {
-                for (JsonNode item : regnItems) {
-                    String name = getSimpleAreaName(item.path("name").asText(null));
-                    if (areaName.equals(name)) {
-                        lDongRegnCd = item.path("code").asText(null);
-                        break;
-                    }
-                }
+            ResponseEntity<String> response = restTemplate.getForEntity(new URI(url), String.class);
+            JsonNode root = new ObjectMapper().readTree(response.getBody());
+            if (!isTourApiSuccess(root, "ldongCode2")) {
+                return codes;
             }
 
-            if (lDongRegnCd == null) {
-                return null;
+            JsonNode items = root.path("response").path("body").path("items").path("item");
+            List<JsonNode> itemList = new ArrayList<>();
+            if (items.isArray()) {
+                items.forEach(itemList::add);
+            } else if (items.isObject()) {
+                itemList.add(items);
             }
-
-            String signguUrl = String.format(
-                    "https://apis.data.go.kr/B551011/KorService2/ldongCode2?serviceKey=%s&numOfRows=100&pageNo=1&MobileOS=ETC&MobileApp=HeritageLoad&_type=json&lDongRegnCd=%s",
-                    encodedKey, lDongRegnCd);
-            ResponseEntity<String> signguResponse = restTemplate.getForEntity(new URI(signguUrl), String.class);
-            JsonNode signguItems = mapper.readTree(signguResponse.getBody()).path("response").path("body")
-                    .path("items").path("item");
-
-            if (signguItems.isArray()) {
-                for (JsonNode item : signguItems) {
-                    if (sigunguName.equals(item.path("name").asText(null))) {
-                        return new LDongCode(lDongRegnCd, item.path("code").asText(null));
-                    }
+            for (JsonNode item : itemList) {
+                String name = item.path("name").asText("");
+                String code = item.path("code").asText("");
+                if (!name.isEmpty() && !code.isEmpty()) {
+                    codes.putIfAbsent(name, code);
                 }
             }
         } catch (RestClientException | JsonProcessingException | URISyntaxException e) {
-            logger.error("Error fetching legal dong code from external tourism API", e);
+            logger.error("Error fetching legal dong codes. regnCd={}: {}", regnCd, redactServiceKey(e.toString()));
         }
 
+        return codes;
+    }
+
+    /**
+     * 시도 코드 찾기. 공식 명칭을 약칭으로 바꿔 비교하고("서울특별시" → "서울"),
+     * 통합 행정구역처럼 이름에 약칭이 포함된 경우도 허용한다("전남광주통합특별시" ← "광주", "전남").
+     */
+    static String findLDongRegionCode(Map<String, String> regions, String areaName) {
+        if (regions == null || areaName == null) {
+            return null;
+        }
+        String simpleArea = getSimpleAreaName(areaName);
+        for (Map.Entry<String, String> region : regions.entrySet()) {
+            if (simpleArea.equals(getSimpleAreaName(region.getKey()))) {
+                return region.getValue();
+            }
+        }
+        for (Map.Entry<String, String> region : regions.entrySet()) {
+            if (region.getKey().contains(simpleArea)) {
+                return region.getValue();
+            }
+        }
         return null;
+    }
+
+    /**
+     * 시군구 코드 찾기. 구가 있는 시(예: "수원시")는 시 코드(수원시=110)로 조회하면 결과가 0건이고
+     * 데이터가 구 코드(수원시 장안구=111 …)에 붙어 있으므로, 하위 구가 있으면 첫 번째 구 코드를 쓴다.
+     */
+    static String findLDongSignguCode(Map<String, String> signgus, String sigunguName) {
+        if (signgus == null || sigunguName == null) {
+            return null;
+        }
+        String childPrefix = sigunguName + " ";
+        for (Map.Entry<String, String> signgu : signgus.entrySet()) {
+            if (signgu.getKey().startsWith(childPrefix)) {
+                return signgu.getValue();
+            }
+        }
+        return signgus.get(sigunguName);
     }
 
     private LDongCode toLDongCode(String legalDongCode) {
@@ -1161,11 +1235,11 @@ public class HeritageService {
     }
 
     // 지역명을 간단하게 변환하는 메서드
-    private String getSimpleAreaName(String areaName) {
+    private static String getSimpleAreaName(String areaName) {
         if (areaName == null)
             return null;
 
-        switch (areaName) {
+        switch (areaName.trim()) {
             case "서울특별시", "서울", "서울시":
                 return "서울";
             case "부산광역시", "부산", "부산시":
@@ -1176,6 +1250,8 @@ public class HeritageService {
                 return "인천";
             case "광주광역시", "광주", "광주시":
                 return "광주";
+            case "대전광역시", "대전", "대전시":
+                return "대전";
             case "울산광역시", "울산", "울산시":
                 return "울산";
             case "세종특별자치시", "세종", "세종시":
