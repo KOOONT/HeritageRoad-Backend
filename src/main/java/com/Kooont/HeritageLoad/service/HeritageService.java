@@ -61,6 +61,8 @@ public class HeritageService {
     private static final int THUMBNAIL_IMAGE_WIDTH = 360;
     private static final int DETAIL_IMAGE_WIDTH = 720;
     private static final int DETAIL_GALLERY_IMAGE_WIDTH = 900;
+    private static final int HOME_RECOMMENDATION_COUNT = 10;
+    private static final int HOME_RANDOM_FETCH_ATTEMPTS = 5;
 
     private final ConcurrentHashMap<String, CacheEntry<HeritageDetailDto>> detailCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CacheEntry<HeritageDetailDto>> simpleDetailCache = new ConcurrentHashMap<>();
@@ -159,37 +161,7 @@ public class HeritageService {
         logger.debug("fetchHomeRandomHeritageItems");
 
         // 총 359개의 데이터가 있을 때 페이지당 10개라면 총 36 페이지
-        int totalPages = 36;
-        Random random = new Random();
-        int randomPage = random.nextInt(totalPages) + 1; // 1부터 totalPages 사이의 랜덤 페이지 선택
-
-        // 랜덤 페이지에서 데이터 가져오기
-        String url = "https://www.khs.go.kr/cha/SearchKindOpenapiList.do?pageUnit=10&pageIndex=" + randomPage
-                + "&ccbaCncl=N&ccbaKdcd=11";
-        String xmlData = getXmlFromUrl(url);
-        List<HeritageItemDto> heritageItems = parseHeritageXml(xmlData);
-
-        // 리스트에서 랜덤으로 10개의 항목 선택
-        Collections.shuffle(heritageItems);
-        List<HeritageItemDto> randomItems = heritageItems.subList(0, Math.min(10, heritageItems.size()));
-
-        // 병렬 처리용 Executor 생성 (최대 10개의 스레드를 사용해 병렬 처리)
-        Executor executor = Executors.newFixedThreadPool(DETAIL_FETCH_THREADS);
-
-        // 각 항목에 대해 비동기로 상세 정보 가져오기 및 이미지 URL 설정
-        List<CompletableFuture<Void>> futures = randomItems.stream()
-                .map(item -> CompletableFuture.runAsync(() -> {
-                    HeritageDetailDto detail = fetchHeritageSimpleDetailByAsno(item.getCcbaAsno(), item.getCcbaKdcd(),
-                            item.getCcbaCtcd());
-                    applySimpleDetailToItem(item, detail, false);
-                }, executor))
-                .collect(Collectors.toList());
-
-        // 모든 비동기 작업이 완료될 때까지 대기
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-        ((ExecutorService) executor).shutdown();
-
-        return randomItems;
+        return loadHomeRandomImageItems("11", 36);
     }
 
     // 랜덤으로 10개의 보물 리스트 가져오기
@@ -202,37 +174,7 @@ public class HeritageService {
         logger.debug("fetchHomeRandomTreasureItems");
 
         // 총 359개의 데이터가 있을 때 페이지당 10개라면 총 36 페이지
-        int totalPages = 242;
-        Random random = new Random();
-        int randomPage = random.nextInt(totalPages) + 1; // 1부터 totalPages 사이의 랜덤 페이지 선택
-
-        // 랜덤 페이지에서 데이터 가져오기
-        String url = "https://www.khs.go.kr/cha/SearchKindOpenapiList.do?pageUnit=10&pageIndex=" + randomPage
-                + "&ccbaCncl=N&ccbaKdcd=12";
-        String xmlData = getXmlFromUrl(url);
-        List<HeritageItemDto> heritageItems = parseHeritageXml(xmlData);
-
-        // 리스트에서 랜덤으로 10개의 항목 선택
-        Collections.shuffle(heritageItems);
-        List<HeritageItemDto> randomItems = heritageItems.subList(0, Math.min(10, heritageItems.size()));
-
-        // 병렬 처리용 Executor 생성 (최대 10개의 스레드를 사용해 병렬 처리)
-        Executor executor = Executors.newFixedThreadPool(DETAIL_FETCH_THREADS);
-
-        // 각 항목에 대해 비동기로 상세 정보 가져오기 및 이미지 URL 설정
-        List<CompletableFuture<Void>> futures = randomItems.stream()
-                .map(item -> CompletableFuture.runAsync(() -> {
-                    HeritageDetailDto detail = fetchHeritageSimpleDetailByAsno(item.getCcbaAsno(), item.getCcbaKdcd(),
-                            item.getCcbaCtcd());
-                    applySimpleDetailToItem(item, detail, false);
-                }, executor))
-                .collect(Collectors.toList());
-
-        // 모든 비동기 작업이 완료될 때까지 대기
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-        ((ExecutorService) executor).shutdown();
-
-        return randomItems;
+        return loadHomeRandomImageItems("12", 242);
     }
 
     // 랜덤으로 10개의 사적 리스트 가져오기
@@ -245,25 +187,40 @@ public class HeritageService {
         logger.debug("fetchHomeRandomHistoricItems");
 
         // 총 359개의 데이터가 있을 때 페이지당 10개라면 총 36 페이지
-        int totalPages = 57;
+        return loadHomeRandomImageItems("13", 57);
+    }
+
+    private List<HeritageItemDto> loadHomeRandomImageItems(String ccbaKdcd, int totalPages) {
         Random random = new Random();
-        int randomPage = random.nextInt(totalPages) + 1; // 1부터 totalPages 사이의 랜덤 페이지 선택
+        Map<String, HeritageItemDto> imageItemsByKey = new LinkedHashMap<>();
 
-        // 랜덤 페이지에서 데이터 가져오기
-        String url = "https://www.khs.go.kr/cha/SearchKindOpenapiList.do?pageUnit=10&pageIndex=" + randomPage
-                + "&ccbaCncl=N&ccbaKdcd=13";
-        String xmlData = getXmlFromUrl(url);
-        List<HeritageItemDto> heritageItems = parseHeritageXml(xmlData);
+        for (int attempt = 0; attempt < HOME_RANDOM_FETCH_ATTEMPTS
+                && imageItemsByKey.size() < HOME_RECOMMENDATION_COUNT; attempt++) {
+            int randomPage = random.nextInt(totalPages) + 1;
+            String url = "https://www.khs.go.kr/cha/SearchKindOpenapiList.do?pageUnit=10&pageIndex=" + randomPage
+                    + "&ccbaCncl=N&ccbaKdcd=" + ccbaKdcd;
+            List<HeritageItemDto> pageItems = parseHeritageXml(getXmlFromUrl(url));
+            Collections.shuffle(pageItems);
+            enrichHomeItems(pageItems);
 
-        // 리스트에서 랜덤으로 10개의 항목 선택
-        Collections.shuffle(heritageItems);
-        List<HeritageItemDto> randomItems = heritageItems.subList(0, Math.min(10, heritageItems.size()));
+            pageItems.stream()
+                    .filter(item -> hasText(item.getImageUrl()))
+                    .forEach(item -> imageItemsByKey.putIfAbsent(cacheKey(
+                            item.getCcbaAsno(), item.getCcbaKdcd(), item.getCcbaCtcd()), item));
+        }
 
-        // 병렬 처리용 Executor 생성 (최대 10개의 스레드를 사용해 병렬 처리)
+        return imageItemsByKey.values().stream()
+                .limit(HOME_RECOMMENDATION_COUNT)
+                .collect(Collectors.toList());
+    }
+
+    private void enrichHomeItems(List<HeritageItemDto> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+
         Executor executor = Executors.newFixedThreadPool(DETAIL_FETCH_THREADS);
-
-        // 각 항목에 대해 비동기로 상세 정보 가져오기 및 이미지 URL 설정
-        List<CompletableFuture<Void>> futures = randomItems.stream()
+        List<CompletableFuture<Void>> futures = items.stream()
                 .map(item -> CompletableFuture.runAsync(() -> {
                     HeritageDetailDto detail = fetchHeritageSimpleDetailByAsno(item.getCcbaAsno(), item.getCcbaKdcd(),
                             item.getCcbaCtcd());
@@ -271,11 +228,8 @@ public class HeritageService {
                 }, executor))
                 .collect(Collectors.toList());
 
-        // 모든 비동기 작업이 완료될 때까지 대기
         CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
         ((ExecutorService) executor).shutdown();
-
-        return randomItems;
     }
 
     // 검색하기

@@ -39,3 +39,8 @@ dependencies {
 tasks.withType<Test> {
 	useJUnitPlatform()
 }
+
+// 로컬 키 파일은 bootRun에서만 쓰고, 배포용 JAR에는 절대 포함하지 않는다.
+tasks.bootJar {
+	exclude("application-API-KEY.properties")
+}

@@ -5,10 +5,10 @@ services:
     ports:
       - "8080:8080"
     environment:
-      # 서버 배포 시 실제 API 키를 환경 변수로 설정하거나 .env 파일을 사용하세요.
-      # 기본값은 application.properties에 설정된 값을 따릅니다.
-      - DATA_GO_KR_API_KEY=${DATA_GO_KR_API_KEY}
-      - KAKAO_API_KEY=${KAKAO_API_KEY}
+      # 서버의 .env 파일(커밋 금지) 또는 셸 환경 변수로 실제 API 키를 설정하세요.
+      # 값이 없으면 compose 단계에서 바로 실패합니다. (기본값 없음)
+      - DATA_GO_KR_API_KEY=${DATA_GO_KR_API_KEY:?DATA_GO_KR_API_KEY is required}
+      - KAKAO_API_KEY=${KAKAO_API_KEY:?KAKAO_API_KEY is required}
     restart: always
 
 # Tip: .env 파일을 생성하여 키를 관리하는 것을 추천합니다.
