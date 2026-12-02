@@ -72,3 +72,6 @@ out/
 ## API-KEY
 .env
 src/main/resources/application-API-KEY.properties
+
+## 자동 배포 상태 (서버 전용)
+deploy/.state/
