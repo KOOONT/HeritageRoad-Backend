@@ -826,6 +826,15 @@ public class HeritageService {
                 Objects::nonNull);
     }
 
+    /** 목록 카드에 쓸 대표 이미지(프록시 썸네일) 주소. 이미지가 없으면 null. 상세 요약 캐시(24시간)를 같이 쓴다. */
+    public String fetchThumbnailUrl(String ccbaAsno, String ccbaKdcd, String ccbaCtcd) {
+        HeritageDetailDto detail = fetchHeritageSimpleDetailByAsno(ccbaAsno, ccbaKdcd, ccbaCtcd);
+        if (detail == null || !hasText(detail.getImageUrl())) {
+            return null;
+        }
+        return toThumbnailImageUrl(detail.getImageUrl());
+    }
+
     private HeritageDetailDto loadHeritageSimpleDetailByAsno(String ccbaAsno, String ccbaKdcd, String ccbaCtcd) {
         logger.debug("fetchHeritageDetailByAsno: ccbaAsno={}", ccbaAsno);
 
