@@ -72,3 +72,9 @@ out/
 ## API-KEY
 .env
 src/main/resources/application-API-KEY.properties
+
+## 자동 배포 상태 (서버 전용)
+deploy/.state/
+
+## macOS에서 파일을 복사할 때 생기는 메타데이터 파일
+._*

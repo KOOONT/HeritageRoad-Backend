@@ -1,6 +1,8 @@
 services:
   app:
     build: .
+    # deploy/auto-deploy.sh가 이 이름으로 직전 이미지를 보관했다가 배포 실패 시 되돌린다.
+    image: heritageload-app:latest
     container_name: heritageload-app
     ports:
       - "8080:8080"
