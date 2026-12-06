@@ -2,16 +2,19 @@
 #
 # 서버에서 cron으로 몇 분마다 실행하는 자동 배포 스크립트.
 #
-# 1. origin/main에 아직 배포하지 않은 새 커밋이 있는지 확인한다. (없으면 조용히 종료)
+# 1. 운영 브랜치(origin/production)에 아직 배포하지 않은 새 커밋이 있는지 확인한다. (없으면 조용히 종료)
 # 2. GitHub Actions의 CI(test)가 그 커밋에서 통과했을 때만 배포한다.
 # 3. 새 이미지를 빌드해 컨테이너를 교체하고, 헬스체크에 실패하면 직전 이미지로 되돌린다.
+# 4. 배포에 성공하면 그 커밋에 배포 일시 태그(deploy-YYYYMMDD-HHMM, 한국 시간)를 붙여 GitHub에 올린다.
 #
 # 서버의 SSH 포트를 외부에 열지 않아도 되고, GitHub에 서버 접속 정보를 저장할 필요도 없다.
+# 태그를 올릴 때만 이 저장소 전용 배포 키(쓰기 권한)를 쓴다.
 # 설치 방법은 deploy/README.md 참고.
 #
 # 환경 변수로 동작을 바꿀 수 있다.
 #   DRY_RUN=1            실제로 배포하지 않고 무엇을 할지만 출력
-#   DEPLOY_BRANCH        배포할 브랜치 (기본 main)
+#   DEPLOY_BRANCH        배포할 브랜치 (기본 production)
+#   DEPLOY_KEY           태그를 올릴 때 쓰는 SSH 배포 키 (기본 ~/.ssh/heritageload_deploy)
 #   HEALTH_URL           헬스체크 주소 (기본 http://localhost:8080/support)
 #   HEALTH_TIMEOUT       헬스체크 대기 시간(초) (기본 180)
 
@@ -20,12 +23,14 @@ set -euo pipefail
 export PATH="${PATH:-}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BRANCH="${DEPLOY_BRANCH:-main}"
+BRANCH="${DEPLOY_BRANCH:-production}"
 GITHUB_REPO="${GITHUB_REPO:-KOOONT/HeritageRoad-Backend}"
 CI_CHECK_NAME="${CI_CHECK_NAME:-test}"
 HEALTH_URL="${HEALTH_URL:-http://localhost:8080/support}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-180}"
 DRY_RUN="${DRY_RUN:-0}"
+DEPLOY_KEY="${DEPLOY_KEY:-${HOME}/.ssh/heritageload_deploy}"
+TAG_REMOTE="${TAG_REMOTE:-git@github.com:${GITHUB_REPO}.git}"
 
 SERVICE="app"
 IMAGE="heritageload-app"
@@ -34,6 +39,34 @@ DEPLOYED_FILE="${STATE_DIR}/deployed-sha"
 SKIPPED_FILE="${STATE_DIR}/skipped-sha"
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
+
+# 배포에 성공한 커밋에 배포 일시를 태그로 남긴다. 실패해도 배포 자체는 성공으로 둔다.
+tag_deploy() {
+  local base tag n=1
+  base="deploy-$(TZ=Asia/Seoul date '+%Y%m%d-%H%M')"
+  tag="$base"
+  while git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; do
+    n=$((n + 1))
+    tag="${base}-${n}"
+  done
+
+  git -c user.name="auto-deploy" -c user.email="auto-deploy@localhost" \
+    tag -a "$tag" "$target" \
+    -m "운영 배포 $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M') KST" \
+    -m "$(git log -1 --format='%h %s' "$target")"
+
+  if [ ! -f "$DEPLOY_KEY" ]; then
+    log "${short}: 태그 ${tag}를 서버에만 만듦 (배포 키 ${DEPLOY_KEY}가 없어 GitHub에 올리지 못함)"
+    return 0
+  fi
+
+  if GIT_SSH_COMMAND="ssh -i ${DEPLOY_KEY} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+    git push --quiet "$TAG_REMOTE" "refs/tags/${tag}"; then
+    log "${short}: 태그 ${tag} 등록"
+  else
+    log "${short}: 태그 ${tag}를 GitHub에 올리지 못함 (배포 키에 쓰기 권한이 있는지 확인)"
+  fi
+}
 
 run() {
   if [ "$DRY_RUN" = "1" ]; then
@@ -127,7 +160,7 @@ fi
 run "${COMPOSE[@]}" up -d --no-build "$SERVICE"
 
 if [ "$DRY_RUN" = "1" ]; then
-  log "(dry-run) ${HEALTH_URL} 헬스체크 후 성공 시 ${short}를 배포 완료로 기록"
+  log "(dry-run) ${HEALTH_URL} 헬스체크 후 성공 시 ${short}를 배포 완료로 기록하고 deploy-날짜 태그를 올림"
   exit 0
 fi
 
@@ -148,6 +181,7 @@ if [ "$healthy" = "1" ]; then
   rm -f "$SKIPPED_FILE"
   docker image prune -f >/dev/null 2>&1 || true
   log "${short}: 배포 완료"
+  tag_deploy || log "${short}: 배포 태그를 만들지 못함"
   exit 0
 fi
 
