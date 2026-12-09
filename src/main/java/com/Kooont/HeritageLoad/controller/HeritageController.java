@@ -9,12 +9,14 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api")
@@ -95,5 +97,42 @@ public class HeritageController {
                                                    @PathVariable String pageUnit,
                                                     @PathVariable String ccbaMnm1) {
         return heritageService.fetchHeritageSearch(pageIndex, pageUnit, ccbaMnm1);
+    }
+
+    /** 국가유산청 시도 코드. 강원(32·51)과 전남광주(24·36·52)는 옛 코드와 새 코드가 함께 쓰인다. */
+    static final Set<String> REGION_CODES = Set.of("11", "21", "22", "23", "24", "25", "26", "31", "32", "33", "34",
+            "35", "36", "37", "38", "45", "50", "51", "52");
+    static final int MAX_QUERY_LENGTH = 40;
+    static final int MAX_PAGE_SIZE = 30;
+    static final int MAX_PAGE = 500;
+
+    /**
+     * 이름 + 지역 검색. 예: /api/heritage-search?q=석탑&region=37&page=1&size=10
+     * 지역만 고르면 그 지역 전체를, 이름만 주면 예전 검색과 같은 결과를 돌려준다.
+     */
+    @GetMapping(value = "/heritage-search", produces = "application/json")
+    public HeritageResponseDto searchHeritage(@RequestParam(defaultValue = "1") int page,
+                                              @RequestParam(defaultValue = "10") int size,
+                                              @RequestParam(required = false) String q,
+                                              @RequestParam(required = false) String region) {
+        String query = cleanQuery(q);
+        String regionCode = region != null && REGION_CODES.contains(region.trim()) ? region.trim() : "";
+        if (query.isEmpty() && regionCode.isEmpty()) {
+            return new HeritageResponseDto(0, List.of());
+        }
+        int safePage = Math.min(Math.max(page, 1), MAX_PAGE);
+        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        return heritageService.fetchHeritageSearch(String.valueOf(safePage), String.valueOf(safeSize), query,
+                regionCode);
+    }
+
+    static String cleanQuery(String q) {
+        if (q == null) {
+            return "";
+        }
+        String cleaned = q.replaceAll("\\p{Cntrl}", "").trim().replaceAll("\\s+", " ");
+        return cleaned.codePointCount(0, cleaned.length()) > MAX_QUERY_LENGTH
+                ? cleaned.substring(0, cleaned.offsetByCodePoints(0, MAX_QUERY_LENGTH)).trim()
+                : cleaned;
     }
 }
