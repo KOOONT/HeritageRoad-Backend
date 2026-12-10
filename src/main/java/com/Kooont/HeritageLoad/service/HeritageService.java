@@ -13,6 +13,7 @@ import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriComponentsBuilder;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -237,16 +238,35 @@ public class HeritageService {
 
     // 검색하기
     public HeritageResponseDto fetchHeritageSearch(String pageIndex, String pageUnit, String ccbaMnm1) {
-        return getOrLoad(heritageResponseCache, cacheKey("search", pageIndex, pageUnit, ccbaMnm1),
-                SEARCH_CACHE_TTL_MILLIS, () -> loadHeritageSearch(pageIndex, pageUnit, ccbaMnm1),
+        return fetchHeritageSearch(pageIndex, pageUnit, ccbaMnm1, null);
+    }
+
+    /**
+     * 이름과 지역(시도 코드)으로 검색한다. 둘 중 하나만 있어도 된다.
+     * 지역만 주면 그 지역의 국가유산 전체를 보여준다.
+     */
+    public HeritageResponseDto fetchHeritageSearch(String pageIndex, String pageUnit, String ccbaMnm1, String ccbaCtcd) {
+        String name = ccbaMnm1 == null ? "" : ccbaMnm1;
+        String ctcd = ccbaCtcd == null ? "" : ccbaCtcd;
+        return getOrLoad(heritageResponseCache, cacheKey("search", pageIndex, pageUnit, name, ctcd),
+                SEARCH_CACHE_TTL_MILLIS, () -> loadHeritageSearch(pageIndex, pageUnit, name, ctcd),
                 this::hasResponseItems);
     }
 
-    private HeritageResponseDto loadHeritageSearch(String pageIndex, String pageUnit, String ccbaMnm1) {
-        // 1. 국보 리스트
-        String url = "https://www.khs.go.kr/cha/SearchKindOpenapiList.do?pageIndex=" + pageIndex + "&pageUnit="
-                + pageUnit + "&ccbaCncl=N&ccbaMnm1=" + ccbaMnm1;
-        String xmlData = restTemplate.getForObject(url, String.class);
+    private HeritageResponseDto loadHeritageSearch(String pageIndex, String pageUnit, String ccbaMnm1, String ccbaCtcd) {
+        // 1. 국가유산 목록 (검색어는 한글이므로 인코딩해서 넘긴다)
+        UriComponentsBuilder builder = UriComponentsBuilder
+                .fromHttpUrl("https://www.khs.go.kr/cha/SearchKindOpenapiList.do")
+                .queryParam("pageIndex", pageIndex)
+                .queryParam("pageUnit", pageUnit)
+                .queryParam("ccbaCncl", "N");
+        if (!ccbaMnm1.isEmpty()) {
+            builder.queryParam("ccbaMnm1", ccbaMnm1);
+        }
+        if (!ccbaCtcd.isEmpty()) {
+            builder.queryParam("ccbaCtcd", ccbaCtcd);
+        }
+        String xmlData = restTemplate.getForObject(builder.encode().build().toUri(), String.class);
 
         int totalCnt = parseTotalCntFromXml(xmlData);
 
