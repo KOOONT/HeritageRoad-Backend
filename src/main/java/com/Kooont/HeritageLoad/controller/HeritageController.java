@@ -3,6 +3,7 @@ package com.Kooont.HeritageLoad.controller;
 import com.Kooont.HeritageLoad.dto.HeritageDetailDto;
 import com.Kooont.HeritageLoad.dto.HeritageItemDto;
 import com.Kooont.HeritageLoad.dto.HeritageResponseDto;
+import com.Kooont.HeritageLoad.dto.HeritageSearchFilter;
 import com.Kooont.HeritageLoad.dto.RelatedAttractionDto;
 import com.Kooont.HeritageLoad.service.HeritageService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -107,23 +108,42 @@ public class HeritageController {
     static final int MAX_PAGE = 500;
 
     /**
-     * 이름 + 지역 검색. 예: /api/heritage-search?q=석탑&region=37&page=1&size=10
-     * 지역만 고르면 그 지역 전체를, 이름만 주면 예전 검색과 같은 결과를 돌려준다.
+     * 국가유산청 시대 코드 (ccbaPcd1). 시대별 둘러보기에 쓰는 것만 받는다.
+     * 01 선사, 03 구석기, 05 청동기, 07 철기, 09 마한, 10 삼국, 11 고구려, 12 백제, 13 신라, 14 가야,
+     * 20 통일신라, 30 고려, 40 조선, 45 대한제국, 50 일제강점기
+     */
+    static final Set<String> ERA_CODES = Set.of("01", "03", "05", "07", "09", "10", "11", "12", "13", "14", "20",
+            "30", "40", "45", "50");
+    /** 국보, 보물, 사적 */
+    static final Set<String> KIND_CODES = Set.of("11", "12", "13");
+
+    /**
+     * 이름·지역·시대 검색. 예: /api/heritage-search?q=석탑&region=37&page=1&size=10
+     * 시대별 둘러보기: /api/heritage-search?era=30&kind=11 (고려시대 국보)
+     * 이름, 지역, 시대 중 하나는 있어야 하고, 종목(kind)은 거기에 더하는 조건이다.
      */
     @GetMapping(value = "/heritage-search", produces = "application/json")
     public HeritageResponseDto searchHeritage(@RequestParam(defaultValue = "1") int page,
                                               @RequestParam(defaultValue = "10") int size,
                                               @RequestParam(required = false) String q,
-                                              @RequestParam(required = false) String region) {
+                                              @RequestParam(required = false) String region,
+                                              @RequestParam(required = false) String era,
+                                              @RequestParam(required = false) String kind) {
         String query = cleanQuery(q);
-        String regionCode = region != null && REGION_CODES.contains(region.trim()) ? region.trim() : "";
-        if (query.isEmpty() && regionCode.isEmpty()) {
+        String regionCode = allowed(region, REGION_CODES);
+        String eraCode = allowed(era, ERA_CODES);
+        if (query.isEmpty() && regionCode.isEmpty() && eraCode.isEmpty()) {
             return new HeritageResponseDto(0, List.of());
         }
         int safePage = Math.min(Math.max(page, 1), MAX_PAGE);
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
-        return heritageService.fetchHeritageSearch(String.valueOf(safePage), String.valueOf(safeSize), query,
-                regionCode);
+        return heritageService.fetchHeritageSearch(String.valueOf(safePage), String.valueOf(safeSize),
+                new HeritageSearchFilter(query, regionCode, eraCode, allowed(kind, KIND_CODES)));
+    }
+
+    /** 허용 목록에 있는 코드만 쓰고, 아니면 빈 값(거르지 않음)으로 본다. */
+    static String allowed(String code, Set<String> codes) {
+        return code != null && codes.contains(code.trim()) ? code.trim() : "";
     }
 
     static String cleanQuery(String q) {
