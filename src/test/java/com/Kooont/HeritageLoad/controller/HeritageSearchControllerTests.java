@@ -2,6 +2,7 @@ package com.Kooont.HeritageLoad.controller;
 
 import com.Kooont.HeritageLoad.dto.HeritageItemDto;
 import com.Kooont.HeritageLoad.dto.HeritageResponseDto;
+import com.Kooont.HeritageLoad.dto.HeritageSearchFilter;
 import com.Kooont.HeritageLoad.service.HeritageService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,7 +15,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -39,7 +39,7 @@ class HeritageSearchControllerTests {
 
 	@Test
 	void searchesByNameAndRegion() throws Exception {
-		when(heritageService.fetchHeritageSearch("1", "10", "석탑", "37")).thenReturn(result());
+		when(heritageService.fetchHeritageSearch("1", "10", HeritageSearchFilter.of("석탑", "37"))).thenReturn(result());
 
 		mockMvc.perform(get("/api/heritage-search").param("q", "석탑").param("region", "37"))
 				.andExpect(status().isOk())
@@ -49,7 +49,7 @@ class HeritageSearchControllerTests {
 
 	@Test
 	void searchesByRegionOnly() throws Exception {
-		when(heritageService.fetchHeritageSearch("2", "10", "", "11")).thenReturn(result());
+		when(heritageService.fetchHeritageSearch("2", "10", HeritageSearchFilter.of("", "11"))).thenReturn(result());
 
 		mockMvc.perform(get("/api/heritage-search").param("region", "11").param("page", "2"))
 				.andExpect(status().isOk())
@@ -58,11 +58,11 @@ class HeritageSearchControllerTests {
 
 	@Test
 	void ignoresUnknownRegion() throws Exception {
-		when(heritageService.fetchHeritageSearch("1", "10", "석탑", "")).thenReturn(result());
+		when(heritageService.fetchHeritageSearch("1", "10", HeritageSearchFilter.of("석탑", ""))).thenReturn(result());
 
 		mockMvc.perform(get("/api/heritage-search").param("q", "석탑").param("region", "99&x=1"))
 				.andExpect(status().isOk());
-		verify(heritageService).fetchHeritageSearch("1", "10", "석탑", "");
+		verify(heritageService).fetchHeritageSearch("1", "10", HeritageSearchFilter.of("석탑", ""));
 	}
 
 	@Test
@@ -71,16 +71,40 @@ class HeritageSearchControllerTests {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.totalCnt").value(0))
 				.andExpect(jsonPath("$.heritageItems").isEmpty());
-		verify(heritageService, never()).fetchHeritageSearch(anyString(), anyString(), anyString(), any());
+		verify(heritageService, never()).fetchHeritageSearch(anyString(), anyString(), any(HeritageSearchFilter.class));
 	}
 
 	@Test
 	void clampsPageAndSize() throws Exception {
-		when(heritageService.fetchHeritageSearch(eq("500"), eq("30"), eq("탑"), eq(""))).thenReturn(result());
+		when(heritageService.fetchHeritageSearch("500", "30", HeritageSearchFilter.of("탑", ""))).thenReturn(result());
 
 		mockMvc.perform(get("/api/heritage-search").param("q", "탑").param("page", "99999").param("size", "1000"))
 				.andExpect(status().isOk());
-		verify(heritageService).fetchHeritageSearch("500", "30", "탑", "");
+		verify(heritageService).fetchHeritageSearch("500", "30", HeritageSearchFilter.of("탑", ""));
+	}
+
+	@Test
+	void browsesByEraAndKind() throws Exception {
+		when(heritageService.fetchHeritageSearch("1", "10", new HeritageSearchFilter("", "", "30", "11")))
+				.thenReturn(result());
+
+		mockMvc.perform(get("/api/heritage-search").param("era", "30").param("kind", "11"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalCnt").value(1));
+	}
+
+	@Test
+	void ignoresUnknownEraAndKind() throws Exception {
+		mockMvc.perform(get("/api/heritage-search").param("era", "99").param("kind", "11"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalCnt").value(0));
+		verify(heritageService, never()).fetchHeritageSearch(anyString(), anyString(), any(HeritageSearchFilter.class));
+
+		when(heritageService.fetchHeritageSearch("1", "10", new HeritageSearchFilter("", "", "40", "")))
+				.thenReturn(result());
+		mockMvc.perform(get("/api/heritage-search").param("era", "40").param("kind", "79"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.totalCnt").value(1));
 	}
 
 	@Test
