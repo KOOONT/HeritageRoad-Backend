@@ -246,25 +246,35 @@ public class HeritageService {
      * 지역만 주면 그 지역의 국가유산 전체를 보여준다.
      */
     public HeritageResponseDto fetchHeritageSearch(String pageIndex, String pageUnit, String ccbaMnm1, String ccbaCtcd) {
-        String name = ccbaMnm1 == null ? "" : ccbaMnm1;
-        String ctcd = ccbaCtcd == null ? "" : ccbaCtcd;
-        return getOrLoad(heritageResponseCache, cacheKey("search", pageIndex, pageUnit, name, ctcd),
-                SEARCH_CACHE_TTL_MILLIS, () -> loadHeritageSearch(pageIndex, pageUnit, name, ctcd),
+        return fetchHeritageSearch(pageIndex, pageUnit, HeritageSearchFilter.of(ccbaMnm1, ccbaCtcd));
+    }
+
+    /** 이름·지역·시대·종목으로 검색한다. 빈 조건은 거르지 않는다. */
+    public HeritageResponseDto fetchHeritageSearch(String pageIndex, String pageUnit, HeritageSearchFilter filter) {
+        return getOrLoad(heritageResponseCache,
+                cacheKey("search", pageIndex, pageUnit, filter.name(), filter.region(), filter.era(), filter.kind()),
+                SEARCH_CACHE_TTL_MILLIS, () -> loadHeritageSearch(pageIndex, pageUnit, filter),
                 this::hasResponseItems);
     }
 
-    private HeritageResponseDto loadHeritageSearch(String pageIndex, String pageUnit, String ccbaMnm1, String ccbaCtcd) {
+    private HeritageResponseDto loadHeritageSearch(String pageIndex, String pageUnit, HeritageSearchFilter filter) {
         // 1. 국가유산 목록 (검색어는 한글이므로 인코딩해서 넘긴다)
         UriComponentsBuilder builder = UriComponentsBuilder
                 .fromHttpUrl("https://www.khs.go.kr/cha/SearchKindOpenapiList.do")
                 .queryParam("pageIndex", pageIndex)
                 .queryParam("pageUnit", pageUnit)
                 .queryParam("ccbaCncl", "N");
-        if (!ccbaMnm1.isEmpty()) {
-            builder.queryParam("ccbaMnm1", ccbaMnm1);
+        if (!filter.name().isEmpty()) {
+            builder.queryParam("ccbaMnm1", filter.name());
         }
-        if (!ccbaCtcd.isEmpty()) {
-            builder.queryParam("ccbaCtcd", ccbaCtcd);
+        if (!filter.region().isEmpty()) {
+            builder.queryParam("ccbaCtcd", filter.region());
+        }
+        if (!filter.era().isEmpty()) {
+            builder.queryParam("ccbaPcd1", filter.era());
+        }
+        if (!filter.kind().isEmpty()) {
+            builder.queryParam("ccbaKdcd", filter.kind());
         }
         String xmlData = restTemplate.getForObject(builder.encode().build().toUri(), String.class);
 
