@@ -39,6 +39,7 @@ import java.util.function.Function;
 
 /**
  * 국보·보물·사적의 좌표 목록을 국가유산청 API에서 모아 메모리에 들고 있는다.
+ * 명승·천연기념물까지 넣은 목록은 따로 둔다. 1.2.0 이하 앱은 두 종목을 모르므로, 요청한 앱에만 준다.
  * 하루 한 번 새로 받고, 새로 받기에 실패하면 이전 목록을 그대로 쓴다.
  */
 @Service
@@ -48,6 +49,8 @@ public class HeritageLocationService {
 
     /** 국보, 보물, 사적 */
     static final List<String> KINDS = List.of("11", "12", "13");
+    /** 명승, 천연기념물 */
+    static final List<String> NATURE_KINDS = List.of("15", "16");
 
     private static final String LIST_URL = "https://www.khs.go.kr/cha/SearchKindOpenapiList.do";
     private static final String BROWSER_USER_AGENT =
@@ -64,6 +67,9 @@ public class HeritageLocationService {
     private final Function<String, String> xmlFetcher;
     private final AtomicBoolean refreshing = new AtomicBoolean(false);
     private volatile Snapshot snapshot;
+    /** 마지막으로 받은 명승·천연기념물. 아직 받지 못했으면 null. (refresh 안에서만 쓴다) */
+    private Loaded nature;
+    private volatile Snapshot natureSnapshot;
 
     @Value("${heritage-locations.refresh-on-startup:true}")
     private boolean refreshOnStartup = true;
@@ -77,9 +83,15 @@ public class HeritageLocationService {
         this.xmlFetcher = xmlFetcher;
     }
 
-    /** 아직 한 번도 불러오지 못했으면 null. */
+    /** 국보·보물·사적. 아직 한 번도 불러오지 못했으면 null. */
     public Snapshot getSnapshot() {
         return snapshot;
+    }
+
+    /** 명승·천연기념물까지 넣은 목록. 두 종목을 아직 받지 못했으면 국보·보물·사적만 준다. */
+    public Snapshot getSnapshotWithNature() {
+        Snapshot current = natureSnapshot;
+        return current != null ? current : snapshot;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -101,27 +113,50 @@ public class HeritageLocationService {
         }
         try {
             long started = System.currentTimeMillis();
-            Map<String, Integer> totals = new LinkedHashMap<>();
-            List<HeritageLocationDto> items = new ArrayList<>();
-            for (String kind : KINDS) {
-                KindResult result = loadKind(kind);
-                if (result == null) {
-                    logger.warn("Heritage locations refresh failed for kind {}; keeping previous list", kind);
-                    return;
-                }
-                totals.put(kind, result.total);
-                items.addAll(result.items);
+            Loaded base = loadKinds(KINDS);
+            if (base == null) {
+                return;
             }
-            String generatedAt = OffsetDateTime.now(ZoneId.of("Asia/Seoul")).withNano(0).toString();
-            snapshot = new Snapshot(new HeritageLocationsResponseDto(generatedAt, Map.copyOf(totals), List.copyOf(items)),
-                    etagOf(totals, items));
-            logger.info("Heritage locations refreshed: {} items with coordinates, totals={}, {}ms",
-                    items.size(), totals, System.currentTimeMillis() - started);
+            snapshot = snapshotOf(base);
+
+            // 명승·천연기념물을 받지 못해도 국보·보물·사적은 새 목록으로 바꾼다.
+            Loaded newNature = loadKinds(NATURE_KINDS);
+            if (newNature != null) {
+                nature = newNature;
+            }
+            if (nature != null) {
+                natureSnapshot = snapshotOf(base.plus(nature));
+            }
+            logger.info("Heritage locations refreshed: {} items with coordinates, totals={}, nature={}, {}ms",
+                    base.items.size(), base.totals, nature == null ? "none" : nature.totals,
+                    System.currentTimeMillis() - started);
         } catch (Exception e) {
             logger.warn("Heritage locations refresh failed; keeping previous list", e);
         } finally {
             refreshing.set(false);
         }
+    }
+
+    /** 여러 종목을 모두 받는다. 하나라도 실패하면 null. */
+    private Loaded loadKinds(List<String> kinds) {
+        Map<String, Integer> totals = new LinkedHashMap<>();
+        List<HeritageLocationDto> items = new ArrayList<>();
+        for (String kind : kinds) {
+            KindResult result = loadKind(kind);
+            if (result == null) {
+                logger.warn("Heritage locations refresh failed for kind {}; keeping previous list", kind);
+                return null;
+            }
+            totals.put(kind, result.total);
+            items.addAll(result.items);
+        }
+        return new Loaded(totals, items);
+    }
+
+    private static Snapshot snapshotOf(Loaded loaded) throws NoSuchAlgorithmException {
+        String generatedAt = OffsetDateTime.now(ZoneId.of("Asia/Seoul")).withNano(0).toString();
+        return new Snapshot(new HeritageLocationsResponseDto(generatedAt, Map.copyOf(loaded.totals),
+                List.copyOf(loaded.items)), etagOf(loaded.totals, loaded.items));
     }
 
     /** 한 종목의 모든 페이지를 받는다. 하나라도 실패하거나 개수가 맞지 않으면 null. */
@@ -269,6 +304,17 @@ public class HeritageLocationService {
     }
 
     record ParsedPage(int total, int itemCount, List<HeritageLocationDto> locations) {
+    }
+
+    /** 종목별 전체 수(종목 순서대로)와 좌표가 있는 항목 */
+    private record Loaded(Map<String, Integer> totals, List<HeritageLocationDto> items) {
+        Loaded plus(Loaded other) {
+            Map<String, Integer> allTotals = new LinkedHashMap<>(totals);
+            allTotals.putAll(other.totals);
+            List<HeritageLocationDto> allItems = new ArrayList<>(items);
+            allItems.addAll(other.items);
+            return new Loaded(allTotals, allItems);
+        }
     }
 
     private record KindResult(int total, List<HeritageLocationDto> items) {

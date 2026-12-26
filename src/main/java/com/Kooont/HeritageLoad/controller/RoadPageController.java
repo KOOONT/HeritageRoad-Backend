@@ -121,7 +121,7 @@ public class RoadPageController {
     }
 
     private Map<String, HeritageLocationDto> locationsById() {
-        HeritageLocationService.Snapshot snapshot = locationService.getSnapshot();
+        HeritageLocationService.Snapshot snapshot = locationService.getSnapshotWithNature();
         if (snapshot == null) {
             locationService.refreshAsync();
             return Map.of();
