@@ -74,6 +74,25 @@ class HeritageLocationControllerTests {
 	}
 
 	@Test
+	void natureIsAddedOnlyWhenAsked() throws Exception {
+		HeritageLocationsResponseDto body = new HeritageLocationsResponseDto("2026-12-26T12:00+09:00",
+				Map.of("11", 369, "15", 143),
+				List.of(new HeritageLocationDto("15", "0000010000000", "51", "명주 청학동 소금강", "명승", "강원",
+						"강릉시", 37.8, 128.7)));
+		when(locationService.getSnapshot()).thenReturn(snapshot());
+		when(locationService.getSnapshotWithNature())
+				.thenReturn(new HeritageLocationService.Snapshot(body, "W/\"nature\""));
+
+		mockMvc.perform(get("/api/v1/heritage/locations").param("include", "nature"))
+				.andExpect(status().isOk())
+				.andExpect(header().string("ETag", "W/\"nature\""))
+				.andExpect(jsonPath("$.totals.15").value(143));
+		mockMvc.perform(get("/api/v1/heritage/locations"))
+				.andExpect(header().string("ETag", "W/\"abc123\""))
+				.andExpect(jsonPath("$.totals.15").doesNotExist());
+	}
+
+	@Test
 	void thumbnailsSkipsItemsWithoutImage() throws Exception {
 		when(heritageService.fetchThumbnailUrl("0000010000000", "11", "11")).thenReturn("https://img/1");
 		when(heritageService.fetchThumbnailUrl("0000020000000", "11", "11")).thenReturn(null);

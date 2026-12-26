@@ -88,6 +88,8 @@ public class HeritageService {
                 warmHomeImages(fetchHomeRandomHeritageItems());
                 warmHomeImages(fetchHomeRandomTreasureItems());
                 warmHomeImages(fetchHomeRandomHistoricItems());
+                warmHomeImages(fetchHomeRandomScenicItems());
+                warmHomeImages(fetchHomeRandomNaturalItems());
                 fetchHomeAllHeritageItems("1", "10", "11");
             } catch (Exception e) {
                 logger.warn("Failed to warm heritage home caches", e);
@@ -192,6 +194,20 @@ public class HeritageService {
 
         // 총 359개의 데이터가 있을 때 페이지당 10개라면 총 36 페이지
         return loadHomeRandomImageItems("13", 57);
+    }
+
+    // 랜덤으로 10개의 명승 리스트 가져오기
+    public List<HeritageItemDto> fetchHomeRandomScenicItems() {
+        // 143개, 페이지당 10개라면 15 페이지
+        return getOrLoad(heritageItemListCache, "home-random-scenic", HOME_CACHE_TTL_MILLIS,
+                () -> loadHomeRandomImageItems("15", 15), this::hasItems);
+    }
+
+    // 랜덤으로 10개의 천연기념물 리스트 가져오기
+    public List<HeritageItemDto> fetchHomeRandomNaturalItems() {
+        // 496개, 페이지당 10개라면 50 페이지
+        return getOrLoad(heritageItemListCache, "home-random-natural", HOME_CACHE_TTL_MILLIS,
+                () -> loadHomeRandomImageItems("16", 50), this::hasItems);
     }
 
     private List<HeritageItemDto> loadHomeRandomImageItems(String ccbaKdcd, int totalPages) {
