@@ -89,7 +89,7 @@ class HeritageLocationServiceTests {
 		assertThat(snapshot.body().items()).extracting(HeritageLocationDto::name)
 				.containsExactly("국보1", "보물1", "보물2");
 		assertThat(snapshot.etag()).startsWith("W/\"").endsWith("\"");
-		assertThat(requested).containsExactly("11-1", "12-1", "12-2", "13-1");
+		assertThat(requested).startsWith("11-1", "12-1", "12-2", "13-1");
 	}
 
 	@Test
@@ -130,6 +130,53 @@ class HeritageLocationServiceTests {
 		responses.put("11-1", page(1, item("11", "1", "국보1 (명칭 변경)", "127.0", "37.0")));
 		service.refresh();
 		assertThat(service.getSnapshot().etag()).isNotEqualTo(etag1);
+	}
+
+	@Test
+	void keepsNatureOutOfTheDefaultList() {
+		Map<String, String> responses = baseResponses();
+		responses.put("15-1", page(1, item("15", "1", "명승1", "127.3", "37.3")));
+		responses.put("16-1", page(2, item("16", "1", "천연기념물1", "127.4", "37.4"),
+				item("16", "2", "황새", "0", "0")));
+		HeritageLocationService service = new HeritageLocationService(fakeFetcher(responses, new ArrayList<>()));
+		service.refresh();
+
+		assertThat(service.getSnapshot().body().items()).extracting(HeritageLocationDto::name)
+				.containsExactly("국보1", "보물1", "사적1");
+		assertThat(service.getSnapshot().body().totals()).containsOnlyKeys("11", "12", "13");
+		assertThat(service.getSnapshotWithNature().body().items()).extracting(HeritageLocationDto::name)
+				.containsExactly("국보1", "보물1", "사적1", "명승1", "천연기념물1");
+		assertThat(service.getSnapshotWithNature().body().totals()).containsEntry("15", 1).containsEntry("16", 2);
+		assertThat(service.getSnapshotWithNature().etag()).isNotEqualTo(service.getSnapshot().etag());
+	}
+
+	@Test
+	void natureFailureDoesNotBlockTheDefaultList() {
+		Map<String, String> responses = baseResponses();
+		HeritageLocationService service = new HeritageLocationService(fakeFetcher(responses, new ArrayList<>()));
+
+		// 명승을 한 번도 받지 못했으면 국보·보물·사적만 준다.
+		service.refresh();
+		assertThat(service.getSnapshotWithNature()).isSameAs(service.getSnapshot()).isNotNull();
+
+		responses.put("15-1", page(1, item("15", "1", "명승1", "127.3", "37.3")));
+		responses.put("16-1", page(1, item("16", "1", "천연기념물1", "127.4", "37.4")));
+		service.refresh();
+
+		// 그 뒤에 실패하면 이전 명승·천연기념물을 새 국보 목록과 합친다.
+		responses.put("16-1", "<html>점검 중</html>");
+		responses.put("11-1", page(1, item("11", "1", "국보1 (명칭 변경)", "127.0", "37.0")));
+		service.refresh();
+		assertThat(service.getSnapshotWithNature().body().items()).extracting(HeritageLocationDto::name)
+				.containsExactly("국보1 (명칭 변경)", "보물1", "사적1", "명승1", "천연기념물1");
+	}
+
+	private static Map<String, String> baseResponses() {
+		Map<String, String> responses = new HashMap<>();
+		responses.put("11-1", page(1, item("11", "1", "국보1", "127.0", "37.0")));
+		responses.put("12-1", page(1, item("12", "1", "보물1", "127.1", "37.1")));
+		responses.put("13-1", page(1, item("13", "1", "사적1", "127.2", "37.2")));
+		return responses;
 	}
 
 	private static Function<String, String> fakeFetcher(Map<String, String> responses, List<String> requested) {

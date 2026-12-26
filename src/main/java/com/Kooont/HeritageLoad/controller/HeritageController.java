@@ -53,6 +53,18 @@ public class HeritageController {
         return heritageService.fetchHomeRandomHistoricItems();
     }
 
+    /** 명승 */
+    @GetMapping(value = "/home-random-scenic-list", produces = "application/json")
+    public List<HeritageItemDto> getHomeRandomScenicList() {
+        return heritageService.fetchHomeRandomScenicItems();
+    }
+
+    /** 천연기념물 */
+    @GetMapping(value = "/home-random-natural-list", produces = "application/json")
+    public List<HeritageItemDto> getHomeRandomNaturalList() {
+        return heritageService.fetchHomeRandomNaturalItems();
+    }
+
     // 특정 국보의 상세 정보 제공
     @GetMapping(value ="/heritage-detail/{ccbaAsno}/{ccbaKdcd}/{ccbaCtcd}", produces = "application/json")
     public HeritageDetailDto getHeritageDetail(@PathVariable String ccbaAsno,
@@ -114,8 +126,8 @@ public class HeritageController {
      */
     static final Set<String> ERA_CODES = Set.of("01", "03", "05", "07", "09", "10", "11", "12", "13", "14", "20",
             "30", "40", "45", "50");
-    /** 국보, 보물, 사적 */
-    static final Set<String> KIND_CODES = Set.of("11", "12", "13");
+    /** 국보, 보물, 사적, 명승, 천연기념물 */
+    static final Set<String> KIND_CODES = Set.of("11", "12", "13", "15", "16");
 
     /**
      * 이름·지역·시대 검색. 예: /api/heritage-search?q=석탑&region=37&page=1&size=10

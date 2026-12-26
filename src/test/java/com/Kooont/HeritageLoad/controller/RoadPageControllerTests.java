@@ -53,7 +53,7 @@ class RoadPageControllerTests {
 
 	@Test
 	void roadPageListsStopsInLinkOrder() throws Exception {
-		when(locationService.getSnapshot()).thenReturn(snapshot());
+		when(locationService.getSnapshotWithNature()).thenReturn(snapshot());
 
 		String html = mockMvc.perform(get("/road")
 						.param("t", "서울 하루 코스")
@@ -72,7 +72,7 @@ class RoadPageControllerTests {
 
 	@Test
 	void roadPageEscapesTitle() throws Exception {
-		when(locationService.getSnapshot()).thenReturn(snapshot());
+		when(locationService.getSnapshotWithNature()).thenReturn(snapshot());
 
 		mockMvc.perform(get("/road").param("t", "<script>alert(1)</script>").param("ids", "11-0000010000000-11"))
 				.andExpect(status().isOk())
@@ -82,7 +82,7 @@ class RoadPageControllerTests {
 
 	@Test
 	void roadPageStillRendersBeforeLocationsLoad() throws Exception {
-		when(locationService.getSnapshot()).thenReturn(null);
+		when(locationService.getSnapshotWithNature()).thenReturn(null);
 
 		mockMvc.perform(get("/road").param("ids", "11-0000010000000-11"))
 				.andExpect(status().isOk())

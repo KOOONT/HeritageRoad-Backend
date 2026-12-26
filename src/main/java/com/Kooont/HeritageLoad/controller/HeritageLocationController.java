@@ -41,11 +41,14 @@ public class HeritageLocationController {
 
     /**
      * 좌표가 있는 국보·보물·사적 전체 목록. 앱이 받아 두고 거리를 기기에서 계산한다.
+     * include=nature를 붙이면 명승·천연기념물도 넣어 준다. (1.3.0 뒤에 나온 앱부터 쓴다)
      * ETag를 주므로 앱은 If-None-Match로 바뀌었을 때만 다시 받는다. (같으면 Spring이 304로 응답)
      */
     @GetMapping(value = "/locations", produces = "application/json")
-    public ResponseEntity<HeritageLocationsResponseDto> getLocations() {
-        HeritageLocationService.Snapshot snapshot = locationService.getSnapshot();
+    public ResponseEntity<HeritageLocationsResponseDto> getLocations(@RequestParam(required = false) String include) {
+        HeritageLocationService.Snapshot snapshot = "nature".equals(include)
+                ? locationService.getSnapshotWithNature()
+                : locationService.getSnapshot();
         if (snapshot == null) {
             locationService.refreshAsync();
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
