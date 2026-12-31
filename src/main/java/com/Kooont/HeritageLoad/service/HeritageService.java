@@ -351,7 +351,12 @@ public class HeritageService {
             String xmlData = getXmlFromUrl(detailUrl);
             HeritageDetailDto detail = parseHeritageDetailXml(xmlData);
 
-            if (detail.getLongitude() == 0) {
+            if (!hasUsefulDetail(detail)) {
+                return null; // 빈 응답을 캐시에 남기지 않는다.
+            }
+
+            // 사는 곳이 정해지지 않은 동물 등은 주소가 비어 있다. 빈 주소로 좌표를 찾으면 오류가 나므로 좌표 없이 보여준다.
+            if (detail.getLongitude() == 0 && hasText(detail.getCcbaLcad())) {
                 logger.debug("Longitude is 0 for ccbaAsno: {}. Applying alternative logic.", ccbaAsno);
 
                 // Kakao API 호출을 위한 URL 구성
