@@ -1,12 +1,15 @@
 package com.Kooont.HeritageLoad.controller;
 
 import com.Kooont.HeritageLoad.dto.HeritageDetailDto;
+import com.Kooont.HeritageLoad.dto.HeritageEnglishDto;
 import com.Kooont.HeritageLoad.dto.HeritageItemDto;
 import com.Kooont.HeritageLoad.dto.HeritageResponseDto;
 import com.Kooont.HeritageLoad.dto.HeritageSearchFilter;
 import com.Kooont.HeritageLoad.dto.RelatedAttractionDto;
 import com.Kooont.HeritageLoad.service.HeritageService;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -72,6 +75,18 @@ public class HeritageController {
                                                @PathVariable String ccbaCtcd) {
         return heritageService.fetchHeritageDetailByAsno(ccbaAsno, ccbaKdcd, ccbaCtcd);
     }
+
+    // 특정 국가유산의 영어 정보. 국가유산청에서 받지 못했을 때만 503이고, 영어가 없는 값은 빈 문자열이다.
+    @GetMapping(value = "/heritage-detail-english/{ccbaAsno}/{ccbaKdcd}/{ccbaCtcd}", produces = "application/json")
+    public ResponseEntity<HeritageEnglishDto> getHeritageEnglishDetail(@PathVariable String ccbaAsno,
+                                                                       @PathVariable String ccbaKdcd,
+                                                                       @PathVariable String ccbaCtcd) {
+        HeritageEnglishDto english = heritageService.fetchHeritageEnglishDetail(ccbaAsno, ccbaKdcd, ccbaCtcd);
+        return english == null
+                ? ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build()
+                : ResponseEntity.ok(english);
+    }
+
     // 연관 관광지
     @GetMapping(value = "/heritage-detail-related-attractions/{mapX}/{mapY}", produces = "application/json")
     public Map<String, List<RelatedAttractionDto>> getHeritageDetailRelatedAttractions(@PathVariable Double mapX,
