@@ -37,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 public class HeritageService {
@@ -67,6 +68,7 @@ public class HeritageService {
 
     private final ConcurrentHashMap<String, CacheEntry<HeritageDetailDto>> detailCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CacheEntry<HeritageDetailDto>> simpleDetailCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CacheEntry<HeritageEnglishDto>> englishDetailCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CacheEntry<List<HeritageItemDto>>> heritageItemListCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CacheEntry<HeritageResponseDto>> heritageResponseCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CacheEntry<Map<String, List<RelatedAttractionDto>>>> relatedAttractionCache = new ConcurrentHashMap<>();
@@ -336,6 +338,48 @@ public class HeritageService {
     public HeritageDetailDto fetchHeritageDetailByAsno(String ccbaAsno, String ccbaKdcd, String ccbaCtcd) {
         return getOrLoad(detailCache, cacheKey("detail", ccbaAsno, ccbaKdcd, ccbaCtcd), DETAIL_CACHE_TTL_MILLIS,
                 () -> loadHeritageDetailByAsno(ccbaAsno, ccbaKdcd, ccbaCtcd), Objects::nonNull);
+    }
+
+    /**
+     * 국가유산청의 영어 상세 정보. 이름이나 설명이 아직 영어로 없는 곳은 그 값이 비어 있다.
+     * 국가유산청에서 답을 받지 못하면 null이고, 캐시에 남기지 않는다.
+     */
+    public HeritageEnglishDto fetchHeritageEnglishDetail(String ccbaAsno, String ccbaKdcd, String ccbaCtcd) {
+        return getOrLoad(englishDetailCache, cacheKey("english-detail", ccbaAsno, ccbaKdcd, ccbaCtcd),
+                DETAIL_CACHE_TTL_MILLIS, () -> loadHeritageEnglishDetail(ccbaAsno, ccbaKdcd, ccbaCtcd),
+                Objects::nonNull);
+    }
+
+    private HeritageEnglishDto loadHeritageEnglishDetail(String ccbaAsno, String ccbaKdcd, String ccbaCtcd) {
+        String xmlData = getXmlFromUrl("https://www.khs.go.kr/cha/SearchKindOpenapiDt.do?lang=en&ccbaKdcd="
+                + ccbaKdcd + "&ccbaAsno=" + ccbaAsno + "&ccbaCtcd=" + ccbaCtcd);
+        if (!hasText(xmlData)) {
+            return null;
+        }
+        HeritageDetailDto detail = parseHeritageDetailXml(xmlData);
+        // 이름과 설명이 비어 있어도 종목은 늘 온다. 종목도 없으면 제대로 된 응답이 아니다.
+        if (!hasText(detail.getCcmaName())) {
+            return null;
+        }
+
+        HeritageEnglishDto english = new HeritageEnglishDto();
+        english.setName(trimToEmpty(detail.getCcbaMnm1()));
+        english.setContent(trimToEmpty(detail.getContent()));
+        english.setAddress(trimToEmpty(detail.getCcbaLcad()));
+        english.setEra(trimToEmpty(detail.getCcceName()));
+        english.setQuantity(trimToEmpty(detail.getCcbaQuan()));
+        english.setAdmin(trimToEmpty(detail.getCcbaAdmin()));
+        english.setCategories(Stream.of(detail.getGcodeName(), detail.getBcodeName(), detail.getMcodeName(),
+                        detail.getScodeName())
+                .map(this::trimToEmpty)
+                .filter(this::hasText)
+                .distinct()
+                .toList());
+        return english;
+    }
+
+    private String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
     }
 
     private HeritageDetailDto loadHeritageDetailByAsno(String ccbaAsno, String ccbaKdcd, String ccbaCtcd) {

@@ -1,6 +1,7 @@
 package com.Kooont.HeritageLoad.service;
 
 import com.Kooont.HeritageLoad.dto.HeritageDetailDto;
+import com.Kooont.HeritageLoad.dto.HeritageEnglishDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
@@ -21,6 +22,7 @@ class HeritageServiceDetailTests {
 	private static class StubRestTemplate extends RestTemplate {
 		private final String detailXml;
 		final List<String> kakaoUrls = new ArrayList<>();
+		final List<String> detailUrls = new ArrayList<>();
 		int detailCalls;
 
 		StubRestTemplate(String detailXml) {
@@ -39,6 +41,7 @@ class HeritageServiceDetailTests {
 				body = "{\"documents\":[{\"x\":\"129.2190\",\"y\":\"35.8347\"}]}";
 			} else if (url.contains("SearchKindOpenapiDt")) {
 				detailCalls++;
+				detailUrls.add(url);
 				body = detailXml;
 			}
 			return ResponseEntity.ok(type.cast(body));
@@ -91,6 +94,65 @@ class HeritageServiceDetailTests {
 		HeritageService service = new HeritageService(rest, null);
 		assertThat(service.fetchHeritageDetailByAsno("1", "16", "ZZ")).isNull();
 		assertThat(service.fetchHeritageDetailByAsno("1", "16", "ZZ")).isNull();
+		assertThat(rest.detailCalls).isEqualTo(2);
+	}
+
+	/** 국가유산청 영어 응답. 주소 앞뒤로 빈 줄이 길게 붙어 온다. */
+	private static String english(String name, String content) {
+		return """
+				<?xml version="1.0" encoding="utf-8"?>
+				<result>
+					<ccbaKdcd>11</ccbaKdcd>
+					<item>
+						<ccmaName><![CDATA[National Treasure]]></ccmaName>
+						<ccbaMnm1><![CDATA[%s]]></ccbaMnm1>
+						<gcodeName><![CDATA[]]></gcodeName>
+						<bcodeName><![CDATA[book]]></bcodeName>
+						<mcodeName><![CDATA[book]]></mcodeName>
+						<scodeName><![CDATA[astronomy]]></scodeName>
+						<ccbaQuan><![CDATA[1 structure]]></ccbaQuan>
+						<ccbaLcad>
+
+						     <![CDATA[839-1, Inwang-dong, Gyeongju]]>
+
+						</ccbaLcad>
+						<ccceName><![CDATA[Silla]]></ccceName>
+						<content><![CDATA[%s]]></content>
+					</item>
+				</result>""".formatted(name, content);
+	}
+
+	@Test
+	void returnsEnglishDetailAndCachesIt() {
+		StubRestTemplate rest = new StubRestTemplate(english("Cheomseongdae Observatory, Gyeongju", "Built in Silla."));
+		HeritageService service = new HeritageService(rest, null);
+		HeritageEnglishDto detail = service.fetchHeritageEnglishDetail("0000310000000", "11", "37");
+		assertThat(detail.getName()).isEqualTo("Cheomseongdae Observatory, Gyeongju");
+		assertThat(detail.getContent()).isEqualTo("Built in Silla.");
+		assertThat(detail.getAddress()).isEqualTo("839-1, Inwang-dong, Gyeongju");
+		assertThat(detail.getCategories()).containsExactly("book", "astronomy");
+		assertThat(detail.getAdmin()).isEmpty();
+
+		service.fetchHeritageEnglishDetail("0000310000000", "11", "37");
+		assertThat(rest.detailUrls).hasSize(1);
+		assertThat(rest.detailUrls.get(0)).contains("lang=en").contains("ccbaAsno=0000310000000");
+	}
+
+	@Test
+	void returnsEmptyValuesWhenEnglishIsNotReady() {
+		StubRestTemplate rest = new StubRestTemplate(english("", ""));
+		HeritageEnglishDto detail = new HeritageService(rest, null).fetchHeritageEnglishDetail("1", "11", "11");
+		assertThat(detail).isNotNull();
+		assertThat(detail.getName()).isEmpty();
+		assertThat(detail.getContent()).isEmpty();
+	}
+
+	@Test
+	void doesNotCacheFailedEnglishResponse() {
+		StubRestTemplate rest = new StubRestTemplate("<result></result>");
+		HeritageService service = new HeritageService(rest, null);
+		assertThat(service.fetchHeritageEnglishDetail("1", "11", "11")).isNull();
+		assertThat(service.fetchHeritageEnglishDetail("1", "11", "11")).isNull();
 		assertThat(rest.detailCalls).isEqualTo(2);
 	}
 }
